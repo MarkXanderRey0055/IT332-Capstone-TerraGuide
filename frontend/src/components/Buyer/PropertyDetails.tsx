@@ -93,92 +93,38 @@ export const PropertyDetails: React.FC<PropertyDetailsProps> = ({
               <div className="rounded-full bg-white/90 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.25em] text-slate-700">
                 {property.type}
               </div>
-              <div className="rounded-full bg-white/90 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.25em] text-slate-700">
-                {formatPrice(property.price)}
-              </div>
             </div>
           </div>
 
           <div className="p-8">
-            <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
-              <div className="space-y-3">
-                <div className="text-xs uppercase tracking-[0.3em] text-emerald-500 font-bold">Property Details</div>
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <div className="text-xs uppercase tracking-[0.24em] text-neutral-500 font-semibold">
+                  Property Details
+                </div>
                 <h1 className="text-3xl sm:text-4xl font-serif font-bold text-[#1C3A27]">
                   {propertyLabel}
                 </h1>
-                <p className="text-sm text-neutral-500 max-w-2xl">
-                  {property.description?.trim() ? property.description : 'No property description provided.'}
-                </p>
+                {property.description?.trim() && (
+                  <p className="text-sm text-neutral-500 max-w-2xl">
+                    {property.description}
+                  </p>
+                )}
               </div>
 
-              <div className="rounded-3xl border border-neutral-200 bg-[#F5F7F6] p-5 shadow-sm w-full max-w-sm">
-                <div className="text-xs uppercase tracking-[0.24em] text-neutral-500 font-semibold mb-4">
-                  Quick Specs
-                </div>
-                <div className="space-y-3 text-sm text-[#1E2E24]">
-                  <div className="flex items-center justify-between">
-                    <span className="font-medium">Location</span>
-                    <span className="text-neutral-500">{property.location}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="font-medium">Lot Size</span>
-                    <span className="text-neutral-500">{lotSize.toLocaleString()} sqm</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="font-medium">Status</span>
-                    <span className="text-neutral-500">{property.status}</span>
+              <div className="flex flex-col gap-4 pt-3 border-t border-neutral-100 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <div className="text-2xl sm:text-3xl font-bold text-emerald-800">
+                    {formatPrice(property.price)}
                   </div>
                   {pricePerSqm > 0 && (
-                    <div className="flex items-center justify-between">
-                      <span className="font-medium">Price / sqm</span>
-                      <span className="text-neutral-500">₱{Math.round(pricePerSqm).toLocaleString()}</span>
+                    <div className="text-sm text-neutral-500 mt-0.5">
+                      Price per sqm: ₱{Math.round(pricePerSqm).toLocaleString()}
                     </div>
                   )}
                 </div>
-              </div>
-            </div>
 
-            <div className="mt-10 grid gap-6 lg:grid-cols-[1.5fr_1fr]">
-              <div className="space-y-6 text-sm text-[#334032]">
-                <div className="rounded-3xl border border-neutral-200 bg-white p-6 shadow-sm">
-                  <div className="text-xs uppercase tracking-[0.24em] text-neutral-500 font-semibold mb-4">
-                    Property Overview
-                  </div>
-                  <div className="space-y-4">
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <div className="rounded-2xl bg-[#F4F9F6] p-4">
-                        <div className="text-[11px] uppercase tracking-[0.24em] text-neutral-500">Location</div>
-                        <div className="mt-2 font-semibold text-[#1C3A27]">{property.location}</div>
-                      </div>
-                      <div className="rounded-2xl bg-[#F4F9F6] p-4">
-                        <div className="text-[11px] uppercase tracking-[0.24em] text-neutral-500">Lot Size</div>
-                        <div className="mt-2 font-semibold text-[#1C3A27]">{lotSize.toLocaleString()} sqm</div>
-                      </div>
-                      <div className="rounded-2xl bg-[#F4F9F6] p-4">
-                        <div className="text-[11px] uppercase tracking-[0.24em] text-neutral-500">Status</div>
-                        <div className="mt-2 font-semibold text-[#1C3A27]">{property.status}</div>
-                      </div>
-                      <div className="rounded-2xl bg-[#F4F9F6] p-4">
-                        <div className="text-[11px] uppercase tracking-[0.24em] text-neutral-500">Property Type</div>
-                        <div className="mt-2 font-semibold text-[#1C3A27]">{property.type}</div>
-                      </div>
-                      {property.suitableFor && property.suitableFor.length > 0 && (
-                        <div className="rounded-2xl bg-[#F4F9F6] p-4 sm:col-span-2">
-                          <div className="text-[11px] uppercase tracking-[0.24em] text-neutral-500">Suitable Uses</div>
-                          <div className="mt-2 flex flex-wrap gap-1.5">
-                            {property.suitableFor.map((use) => (
-                              <span key={use} className="px-2.5 py-1 bg-emerald-50 text-emerald-800 text-xs font-semibold rounded-lg border border-emerald-200">
-                                {use}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid gap-4 sm:grid-cols-2">
+                <div className="flex flex-col sm:flex-row gap-3 sm:shrink-0">
                   <button
                     type="button"
                     onClick={onRequestVisit}
@@ -195,6 +141,44 @@ export const PropertyDetails: React.FC<PropertyDetailsProps> = ({
                     <Mail className="w-4 h-4" />
                     Send Inquiry
                   </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-8 grid gap-6 lg:grid-cols-[1.5fr_1fr]">
+              <div className="space-y-6 text-sm text-[#334032]">
+                <div className="rounded-3xl border border-neutral-200 bg-white p-6 shadow-sm">
+                  <div className="text-xs uppercase tracking-[0.24em] text-neutral-500 font-semibold mb-4">
+                    Property Overview
+                  </div>
+                  <div className="space-y-4">
+                    <div className="grid gap-4 sm:grid-cols-3">
+                      <div className="rounded-2xl bg-[#F4F9F6] p-4">
+                        <div className="text-[11px] uppercase tracking-[0.24em] text-neutral-500">Lot Size</div>
+                        <div className="mt-2 font-semibold text-[#1C3A27]">{lotSize.toLocaleString()} sqm</div>
+                      </div>
+                      <div className="rounded-2xl bg-[#F4F9F6] p-4">
+                        <div className="text-[11px] uppercase tracking-[0.24em] text-neutral-500">Status</div>
+                        <div className="mt-2 font-semibold text-[#1C3A27]">{property.status}</div>
+                      </div>
+                      <div className="rounded-2xl bg-[#F4F9F6] p-4">
+                        <div className="text-[11px] uppercase tracking-[0.24em] text-neutral-500">Property Type</div>
+                        <div className="mt-2 font-semibold text-[#1C3A27]">{property.type}</div>
+                      </div>
+                    </div>
+                    {property.suitableFor && property.suitableFor.length > 0 && (
+                      <div className="rounded-2xl bg-[#F4F9F6] p-4">
+                        <div className="text-[11px] uppercase tracking-[0.24em] text-neutral-500">Suitable Uses</div>
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {property.suitableFor.map((use) => (
+                            <span key={use} className="px-2.5 py-1 bg-emerald-50 text-emerald-800 text-xs font-semibold rounded-lg border border-emerald-200">
+                              {use}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -220,36 +204,11 @@ export const PropertyDetails: React.FC<PropertyDetailsProps> = ({
                   View on Map
                 </button>
 
-                <div className="mt-6 rounded-3xl bg-white p-4 shadow-sm">
-                  <div className="flex items-center justify-between text-xs uppercase tracking-[0.24em] text-neutral-500 font-semibold mb-3">
-                    <span>Additional Details</span>
-                    {property.updatedAt && (
-                      <span className="text-neutral-400 normal-case text-[11px] tracking-normal">
-                        Updated {new Date(property.updatedAt).toLocaleDateString()}
-                      </span>
-                    )}
-                  </div>
-                  <div className="space-y-3 text-sm text-[#334032]">
-                    <div className="flex justify-between">
-                      <span className="font-medium">Price</span>
-                      <span className="font-semibold text-emerald-800">{formatPrice(property.price)}</span>
-                    </div>
-                    {pricePerSqm > 0 && (
-                      <div className="flex justify-between">
-                        <span className="font-medium">Price per sqm</span>
-                        <span>₱{Math.round(pricePerSqm).toLocaleString()}</span>
-                      </div>
-                    )}
-                    <div className="flex justify-between">
-                      <span className="font-medium">Status</span>
-                      <span>{property.status}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="font-medium">Property Type</span>
-                      <span>{property.type}</span>
-                    </div>
-                  </div>
-                </div>
+                {property.updatedAt && (
+                  <p className="mt-3 text-xs text-neutral-500">
+                    Updated {new Date(property.updatedAt).toLocaleDateString()}
+                  </p>
+                )}
               </div>
             </div>
           </div>

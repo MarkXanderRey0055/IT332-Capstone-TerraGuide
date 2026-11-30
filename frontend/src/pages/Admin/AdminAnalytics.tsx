@@ -331,31 +331,22 @@ const TYPE_DECISION_BADGES: Record<
   },
 };
 
-// PROVISIONAL: pending Smart Works confirmation (matches MIN_BUYERS_FOR_DECISION).
-const PROVISIONAL_MIN_BUYERS_FOR_DECISION = 5;
-
 function formatTypeDecisionText(item: TypeDecision): string {
   switch (item.decision) {
     case 'shortage':
-      if (item.blockingCount > 0) {
-        const listingWord = item.blockingCount === 1 ? 'listing' : 'listings';
-        return `Complete document checks on ${item.blockingCount} existing ${listingWord} first, then source.`;
-      }
-      return 'Source or promote.';
+      return item.blockingCount > 0
+        ? 'Complete document checks first'
+        : 'Source or promote';
     case 'surplus':
-      if (item.unauditedCount > 0) {
-        const listingWord = item.unauditedCount === 1 ? 'listing' : 'listings';
-        return `Audit ${item.unauditedCount} unaudited ${listingWord} before any pricing or promotion decision.`;
-      }
-      return 'Hold this type.';
+      return item.unauditedCount > 0
+        ? 'Audit before pricing'
+        : 'Hold';
     case 'insufficient_sample':
-      return `Below the ${PROVISIONAL_MIN_BUYERS_FOR_DECISION} buyer minimum, so no decision is made.`;
-    case 'within_range':
-      return 'Within range; no action.';
-    case 'no_records':
-      return 'No records in the current dataset.';
     case 'insufficient_data':
-      return 'Not enough records to compute a comparison.';
+      return 'Not enough buyers to decide';
+    case 'within_range':
+    case 'no_records':
+      return 'No action needed';
   }
 }
 
@@ -1251,8 +1242,14 @@ export const AdminAnalytics: React.FC<AdminAnalyticsProps> = ({ onToast, onNavig
                               ? `Edit ${entry.name}, rank ${entry.rank}, ${entry.complianceScore}% compliance, ${entry.riskLevel} risk`
                               : undefined
                           }
-                          className={`border-b border-[#e0d5c3] last:border-none ${
-                            index % 2 === 0 ? 'bg-white/20' : ''
+                          className={`border-b border-[#e0d5c3] last:border-none border-l-4 ${
+                            entry.riskLevel === 'High'
+                              ? 'border-l-rose-600 bg-rose-50/40 font-semibold'
+                              : entry.riskLevel === 'Medium'
+                              ? 'border-l-amber-500'
+                              : 'border-l-transparent'
+                          } ${
+                            entry.riskLevel !== 'High' && index % 2 === 0 ? 'bg-white/20' : ''
                           } hover:bg-white/50 transition-colors ${
                             onNavigate
                               ? 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-600'
@@ -1572,10 +1569,22 @@ export const AdminAnalytics: React.FC<AdminAnalyticsProps> = ({ onToast, onNavig
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
               {typeDecisions.typeDecisions.decisions.map((item) => {
                 const badge = TYPE_DECISION_BADGES[item.decision];
-                const gapText =
+                const gapHeadline =
                   item.gapPointsDisplay === null
-                    ? 'n/a'
-                    : `${item.gapPointsDisplay > 0 ? '+' : ''}${item.gapPointsDisplay} pts`;
+                    ? 'No gap data'
+                    : `${item.gapPointsDisplay > 0 ? '+' : ''}${item.gapPointsDisplay} ${
+                        Math.abs(item.gapPointsDisplay) === 1 ? 'point' : 'points'
+                      } gap`;
+
+                const topEdgeClass =
+                  item.decision === 'shortage'
+                    ? 'border-t-4 border-t-emerald-600'
+                    : item.decision === 'surplus'
+                    ? 'border-t-4 border-t-amber-500'
+                    : 'border-t-4 border-t-gray-300';
+
+                const isGreyDecision =
+                  item.decision !== 'shortage' && item.decision !== 'surplus';
 
                 const isInspectable =
                   item.decision !== 'no_records' &&
@@ -1603,34 +1612,42 @@ export const AdminAnalytics: React.FC<AdminAnalyticsProps> = ({ onToast, onNavig
                           }
                         : undefined
                     }
-                    className={`admin-panel rounded-2xl p-5 flex flex-col justify-between gap-3 transition-all ${
+                    className={`admin-panel rounded-2xl p-5 flex flex-col justify-between gap-3 transition-all ${topEdgeClass} ${
                       isInspectable
                         ? 'cursor-pointer hover:shadow-md hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600'
                         : ''
                     }`}
                   >
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-sm font-semibold text-[#2f2417]">{item.type}</h3>
-                        <span
-                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium ${badge.className}`}
+                    <div className="space-y-2">
+                      <h3 className="text-xs font-semibold uppercase tracking-wide text-[#5d503f]">
+                        {item.type}
+                      </h3>
+                      <div>
+                        <p
+                          className={`text-2xl font-bold leading-tight ${
+                            item.gapPointsDisplay === null ? 'text-[#7c6a57]' : 'text-[#2f2417]'
+                          }`}
                         >
-                          {badge.label}
-                        </span>
+                          {gapHeadline}
+                        </p>
+                        <p className="text-xs text-[#5d503f] mt-0.5">
+                          {item.buyers} {item.buyers === 1 ? 'buyer' : 'buyers'} &middot;{' '}
+                          {item.listings} {item.listings === 1 ? 'listing' : 'listings'}
+                        </p>
                       </div>
-                      <p className="text-xs text-[#5d503f] leading-relaxed">
+                      <p
+                        className={`text-sm font-bold leading-snug ${
+                          isGreyDecision ? 'text-[#7c6a57]' : 'text-[#2f2417]'
+                        }`}
+                      >
                         {formatTypeDecisionText(item)}
                       </p>
                     </div>
 
                     <div className="pt-2 border-t border-[#e8e0d5] space-y-1 text-[11px] text-[#7c6a57]">
                       <p>
-                        Buyers: {item.buyers} &middot; Listings: {item.listings} &middot; Gap:{' '}
-                        {gapText}
-                      </p>
-                      <p>
-                        Ready: low {item.readiness.low}, medium {item.readiness.medium}, high{' '}
-                        {item.readiness.high}, not audited {item.readiness.notAudited}
+                        {item.readiness.low} low &middot; {item.readiness.medium} medium &middot;{' '}
+                        {item.readiness.high} high &middot; {item.readiness.notAudited} not audited
                       </p>
                       {/* The type response has no listing IDs, so no per-listing action is available. */}
                       <div className="pt-1 flex flex-wrap items-center gap-3">

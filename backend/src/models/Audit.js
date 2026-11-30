@@ -115,6 +115,10 @@ const auditSchema = new mongoose.Schema({
     enum: ['AI_UNAVAILABLE', 'AI_INVALID_RESPONSE', 'AI_CONTRADICTORY_RESPONSE'],
     default: null,
   },
+  narrativeValidationRule: {
+    type: String,
+    default: null,
+  },
   createdBy: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',

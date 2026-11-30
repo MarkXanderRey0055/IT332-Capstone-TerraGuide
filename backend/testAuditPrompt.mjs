@@ -61,4 +61,23 @@ assert.match(unknownOnlyPrompt, /deed: unknown/);
 assert.match(unknownOnlyPrompt, /Missing Documents: None/);
 assert.match(unknownOnlyPrompt, /deed \(rejected\)/);
 
+// All documents verified, only missing property images (should NOT instruct mentioning pending documents)
+const verifiedMissingImagesPrompt = buildCompliancePrompt({
+  ...baseFacts,
+  documentStatuses: { deed: 'verified', tax: 'verified', survey: 'verified' },
+  documentStatusCounts: { verified: 3, pending: 0, missing: 0, unknown: 0 },
+  verifiedList: ['Title Deed', 'Tax Declaration', 'Survey Plan'],
+  pendingItems: [],
+  missingItems: [],
+  unknownStatuses: [],
+  documentCompleteness: 100,
+  estimatedSuccessRate: 100,
+  riskLevel: 'Low',
+  readinessClassification: 'ATTENTION_REQUIRED',
+  readinessPendingItems: [],
+  readinessNonCriticalIssues: [{ code: 'MISSING_PROPERTY_IMAGES', message: 'Property images are missing.' }],
+});
+assert.match(verifiedMissingImagesPrompt, /All required documents are verified; do NOT mention pending documents/);
+assert.match(verifiedMissingImagesPrompt, /MISSING_PROPERTY_IMAGES: Property images are missing\./);
+
 console.log('Audit prompt tests passed.');

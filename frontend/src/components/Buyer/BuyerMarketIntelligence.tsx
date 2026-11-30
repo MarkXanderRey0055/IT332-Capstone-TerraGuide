@@ -40,13 +40,23 @@ export const BuyerMarketIntelligence: React.FC = () => {
           className="w-full rounded-xl p-5 shadow-md border min-h-[180px]"
           style={{ background: COLORS.surface, borderColor: 'rgba(40,90,72,0.15)' }}
         >
-          <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
-            <h3 className="text-sm font-semibold" style={{ color: COLORS.textPrimary }}>
+          <div className="mb-3 space-y-0.5">
+            <h3 className="text-xs font-semibold uppercase tracking-wide" style={{ color: COLORS.textSecondary }}>
               Search activity (last 30 days)
             </h3>
-            <p className="text-xs font-medium" style={{ color: COLORS.textSecondary }}>
+            <p
+              className="text-sm font-semibold leading-snug"
+              style={{
+                color:
+                  searchMetrics && searchMetrics.totalSearches > 0
+                    ? COLORS.textPrimary
+                    : COLORS.textHint,
+              }}
+            >
               {searchMetrics
-                ? `${searchMetrics.totalSearches} recorded searches since ${new Date(searchMetrics.windowStart).toLocaleDateString()}.`
+                ? `${searchMetrics.totalSearches} recorded ${
+                    searchMetrics.totalSearches === 1 ? 'search' : 'searches'
+                  } since ${new Date(searchMetrics.windowStart).toLocaleDateString()}`
                 : 'Recorded searches in the last 30 days.'}
             </p>
           </div>
@@ -76,6 +86,9 @@ export const BuyerMarketIntelligence: React.FC = () => {
               hasError={Boolean(searchMetricsError)}
             />
           </div>
+          <p className="text-xs mt-3" style={{ color: COLORS.textHint }}>
+            A search counts in a breakdown only if it set that filter. Searches that used only a text keyword appear in the total only.
+          </p>
         </div>
       </div>
     </section>
@@ -103,8 +116,8 @@ const SearchMetricSection: React.FC<{
           <p className="text-xs" style={{ color: COLORS.textHint }}>Not enough searches yet.</p>
         )}
         {!isLoading && !hasError && group?.smallSample && (
-          <p className="text-xs" style={{ color: COLORS.textSecondary }}>
-            Based on {group.eligibleSearches} searches, small sample.
+          <p className="text-xs" style={{ color: COLORS.textHint }}>
+            Based on {group.eligibleSearches} {group.eligibleSearches === 1 ? 'search' : 'searches'}, small sample.
           </p>
         )}
         {isLoading && <p className="text-xs" style={{ color: COLORS.textHint }}>Loading…</p>}
@@ -114,8 +127,19 @@ const SearchMetricSection: React.FC<{
           {displayItems.length === 0 && <p className="text-xs" style={{ color: COLORS.textHint }}>No matching searches in this period.</p>}
           {displayItems.map((item) => (
             <div key={item[labelKey] ?? 'unknown'} className="flex justify-between gap-2 text-[11px]">
-              <span className="truncate font-semibold" style={{ color: item.count === 0 ? COLORS.textHint : COLORS.textSecondary }}>
-                {item[labelKey] ?? 'Other'}: {item.count} searches.
+              <span
+                className={`truncate ${item.count === 0 ? 'font-normal' : 'font-semibold'}`}
+                style={{ color: item.count === 0 ? COLORS.textHint : COLORS.textSecondary }}
+              >
+                {item[labelKey] ?? 'Other'}
+              </span>
+              <span
+                className={`shrink-0 ${item.count === 0 ? 'font-normal' : 'font-semibold'}`}
+                style={{ color: item.count === 0 ? COLORS.textHint : COLORS.textSecondary }}
+              >
+                {item.count === 0
+                  ? 'No searches'
+                  : `${item.count} ${item.count === 1 ? 'search' : 'searches'}`}
               </span>
             </div>
           ))}

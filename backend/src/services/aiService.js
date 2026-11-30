@@ -303,23 +303,142 @@ export function logComplianceNarrativeFallback({ propertyId, fallbackReason, err
   }
   }
 
-const UNSUPPORTED_NUMERIC_CLAIM_PATTERN =
-  /(?:\b\d+(?:\.\d+)?\s*%|[$₱€£]\s*\d|\b(?:success rate|probability|likelihood|chance)\s*(?:is|of|at|:)\s*\d)/i;
+const CURRENCY_CLAIM_PATTERN = /[$₱€£]\s*\d/;
+const PROBABILITY_CLAIM_PATTERN = /\b(?:probability|likelihood|chance)\s*(?:is|of|at|:)\s*\d/i;
+const PERCENTAGE_TOKEN_PATTERN = /\b(\d+(?:\.\d+)?)\s*%/g;
+const SUCCESS_RATE_NUMBER_PATTERN = /\bsuccess rate\s*(?:is|of|at|:)\s*(\d+(?:\.\d+)?)\b/gi;
 
 const UNSUPPORTED_LEGAL_CLAIM_PATTERNS = [
   /\blegally compliant\b/i,
   /\blegal clearance\b/i,
-  /\bownership\s+(?:is\s+)?(?:verified|confirmed|established)\b/i,
-  /\btitle\s+(?:is\s+)?(?:valid|clear|verified|confirmed)\b/i,
-  /\bvalid title\b/i,
+  /\bownership\s+(?:is\s+|has\s+been\s+)?(?:verified|confirmed|established)\b/i,
+  /\btitle\s+(?:is\s+|has\s+been\s+)?(?:valid|clear|verified|confirmed)\b/i,
+  /\b(?:valid|clear)\s+title\b/i,
   /\bguaranteed\s+(?:sale|transaction|success)\b/i,
+  /\bguaranteed\s+to\s+(?:sell|succeed)\b/i,
   /\bwill\s+(?:sell|succeed)\b/i,
   /\bguarantees?\s+(?:a\s+)?(?:sale|transaction|successful)\b/i,
 ];
 
-function hasUnsupportedClaim(text) {
-  return UNSUPPORTED_NUMERIC_CLAIM_PATTERN.test(text) ||
-    UNSUPPORTED_LEGAL_CLAIM_PATTERNS.some((pattern) => pattern.test(text));
+const TITLE_DEED_VERIFIED_CLAIM_PATTERNS = [
+  /\btitle\s+deed\s+(?:document\s+|status\s+)?(?:is|has\s+been)\s+verified\b/i,
+  /\bverified\s+title\s+deed\b/i,
+];
+
+// Clause-level context helpers. The clause is the text before a match, cut at
+// sentence punctuation, commas, and coordinating words so that a negator or
+// conditional earlier in the sentence cannot excuse a separate later claim.
+const CLAUSE_BOUNDARY_PATTERN = /[.!?;:,\n]|\b(?:and|but|however|although|though|yet|while|whereas)\b/i;
+const NEGATION_PATTERN = /\b(?:not|no|never|cannot|without|neither|nor|nothing|none)\b|n't\b/i;
+const CONDITIONAL_OR_FUTURE_PATTERN =
+  /\b(?:until|before|once|unless|if|when|after|prior|must|should|ensure|ensures|ensuring|confirm|need|needs|needed|require|requires|required|so\s+that|make\s+sure)\b/i;
+
+function getContextBefore(text, index, wordCount) {
+  const parts = text.slice(0, index).split(CLAUSE_BOUNDARY_PATTERN);
+  const clause = parts[parts.length - 1] ?? '';
+  return clause.trim().split(/\s+/).slice(-wordCount).join(' ');
+}
+
+function hasAffirmativeMatch(text, patterns, { isExcused }) {
+  return patterns.some((pattern) => {
+    const globalPattern = new RegExp(pattern.source, 'gi');
+    for (const match of text.matchAll(globalPattern)) {
+      if (!isExcused(getContextBefore(text, match.index, 6))) {
+        return true;
+      }
+    }
+    return false;
+  });
+}
+
+function getAllowedBackendPercentages(facts = {}) {
+  const allowed = new Set();
+  for (const value of [facts.documentCompleteness, facts.estimatedSuccessRate]) {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      allowed.add(value);
+    }
+  }
+  return allowed;
+}
+
+function hasUnsupportedCurrencyClaim(text) {
+  return CURRENCY_CLAIM_PATTERN.test(text);
+}
+
+function hasUnsupportedNumericClaim(text, facts = {}) {
+  if (PROBABILITY_CLAIM_PATTERN.test(text)) {
+    return true;
+  }
+
+  const allowedPercentages = getAllowedBackendPercentages(facts);
+
+  for (const match of text.matchAll(PERCENTAGE_TOKEN_PATTERN)) {
+    const numericValue = Number(match[1]);
+    if (!allowedPercentages.has(numericValue)) {
+      return true;
+    }
+  }
+
+  for (const match of text.matchAll(SUCCESS_RATE_NUMBER_PATTERN)) {
+    const numericValue = Number(match[1]);
+    const allowedSuccessRate =
+      typeof facts.estimatedSuccessRate === 'number' && Number.isFinite(facts.estimatedSuccessRate)
+        ? facts.estimatedSuccessRate
+        : null;
+    if (allowedSuccessRate === null || numericValue !== allowedSuccessRate) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function hasUnsupportedLegalClaim(text) {
+  return hasAffirmativeMatch(text, UNSUPPORTED_LEGAL_CLAIM_PATTERNS, {
+    isExcused: (context) => NEGATION_PATTERN.test(context),
+  });
+}
+
+function hasUnverifiedTitleDeedClaim(text, facts = {}) {
+  if (facts?.documentStatuses?.deed === 'verified') {
+    return false;
+  }
+  return hasAffirmativeMatch(text, TITLE_DEED_VERIFIED_CLAIM_PATTERNS, {
+    isExcused: (context) =>
+      NEGATION_PATTERN.test(context) || CONDITIONAL_OR_FUTURE_PATTERN.test(context),
+  });
+}
+
+function classifyUnsupportedClaim(text, facts = {}) {
+  if (hasUnsupportedCurrencyClaim(text)) {
+    return {
+      rule: 'UNSUPPORTED_CURRENCY_CLAIM',
+      message: 'AI response contained an unsupported currency amount.',
+    };
+  }
+  if (hasUnsupportedNumericClaim(text, facts)) {
+    return {
+      rule: 'UNSUPPORTED_NUMERIC_CLAIM',
+      message: 'AI response contained an unsupported numerical or percentage claim.',
+    };
+  }
+  if (hasUnsupportedLegalClaim(text)) {
+    return {
+      rule: 'UNSUPPORTED_LEGAL_CLAIM',
+      message: 'AI response contained an unsupported legal, ownership, title-validity, or transaction-guarantee claim.',
+    };
+  }
+  if (hasUnverifiedTitleDeedClaim(text, facts)) {
+    return {
+      rule: 'UNVERIFIED_TITLE_DEED_CLAIM',
+      message: 'AI response claimed Title Deed is verified when the recorded deed status is not verified.',
+    };
+  }
+  return null;
+}
+
+function hasUnsupportedClaim(text, facts = {}) {
+  return classifyUnsupportedClaim(text, facts) !== null;
 }
 
 function hasAllCompleteClaim(text) {
@@ -373,8 +492,9 @@ export function validateComplianceNarrative(parsed, facts) {
   const hasNonCriticalFindings = (facts.readinessNonCriticalIssues?.length || 0) > 0;
   const hasCriticalFindings = (facts.readinessCriticalIssues?.length || 0) > 0;
 
-  if (hasUnsupportedClaim(combined)) {
-    throw createNarrativeValidationError('AI response contained an unsupported numerical, legal, ownership, title, or transaction claim.', 'UNSUPPORTED_CLAIM');
+  const unsupportedClaim = classifyUnsupportedClaim(combined, facts);
+  if (unsupportedClaim) {
+    throw createNarrativeValidationError(unsupportedClaim.message, unsupportedClaim.rule);
   }
 
   if (classification === 'READY_FOR_PRESENTATION' && hasReadinessFailureClaim(combined)) {
@@ -423,6 +543,28 @@ function formatFallbackDocumentStatuses(documentStatuses) {
   return entries.map(([document, status]) => `${document}: ${status}`).join(', ');
 }
 
+const NONCRITICAL_ACTION_PHRASES = {
+  MISSING_PROPERTY_IMAGES: 'upload the missing property images',
+  MISSING_PROPERTY_DESCRIPTION: 'add the missing property description',
+  MISSING_SUITABLE_FOR: 'specify suitable-use information',
+  MISSING_PROPERTY_OWNER: 'add the property owner information',
+  MISSING_PROPERTY_LOT_SIZE: 'provide the property lot size',
+};
+
+function formatSpecificNonCriticalAction(findings) {
+  if (!findings || findings.length === 0) return '';
+  const actions = findings.map(
+    (finding) => NONCRITICAL_ACTION_PHRASES[finding.code] || finding.message.replace(/\.$/, '').toLowerCase()
+  );
+  const joined =
+    actions.length === 1
+      ? actions[0]
+      : actions.length === 2
+      ? `${actions[0]} and ${actions[1]}`
+      : `${actions.slice(0, -1).join(', ')}, and ${actions[actions.length - 1]}`;
+  return `${joined[0].toUpperCase()}${joined.slice(1)} and complete the listing information before proceeding with listing presentation.`;
+}
+
 /**
  * Generates a deterministic narrative when AI is unavailable or rejected.
  * It uses only the already-calculated backend facts and creates no metrics.
@@ -434,12 +576,32 @@ export function createDeterministicFallbackNarrative(facts) {
   const critical = formatFallbackFindings(facts.readinessCriticalIssues);
   const pending = formatFallbackFindings(facts.readinessPendingItems);
   const nonCritical = formatFallbackFindings(facts.readinessNonCriticalIssues);
+  const hasPending = (facts.readinessPendingItems?.length || 0) > 0;
+  const hasNonCritical = (facts.readinessNonCriticalIssues?.length || 0) > 0;
   const statusLine = facts.listingStatus ? ` Listing status: ${facts.listingStatus}.` : '';
   const findingLine = ` Critical findings: ${critical} Pending findings: ${pending} Noncritical findings: ${nonCritical}`;
 
+  const attentionSummaryTail =
+    hasPending && hasNonCritical
+      ? 'Pending and noncritical findings require administrative follow-up before proceeding.'
+      : hasPending
+      ? 'Pending document verification findings require administrative follow-up before proceeding.'
+      : hasNonCritical
+      ? 'All required documents are verified, while noncritical listing-information findings require follow-up before proceeding.'
+      : 'Administrative follow-up is required before proceeding.';
+
+  const attentionRecommendation =
+    hasPending && hasNonCritical
+      ? `Complete the pending readiness findings: ${pending} ${formatSpecificNonCriticalAction(facts.readinessNonCriticalIssues)}`
+      : hasPending
+      ? `Complete the pending readiness findings: ${pending}`
+      : hasNonCritical
+      ? formatSpecificNonCriticalAction(facts.readinessNonCriticalIssues)
+      : 'No additional administrative follow-up is required.';
+
   const summaries = {
     READY_FOR_PRESENTATION: `System-generated deterministic assessment: ${label}.${statusLine} Document statuses: ${statuses}${findingLine} The tracked administrative requirements are satisfied. This assessment does not establish legal compliance, ownership, title validity, or transaction success.`,
-    ATTENTION_REQUIRED: `System-generated deterministic assessment: ${label}.${statusLine} Document statuses: ${statuses}${findingLine} Pending and noncritical findings require administrative follow-up before proceeding. This assessment does not establish legal compliance, ownership, title validity, or transaction success.`,
+    ATTENTION_REQUIRED: `System-generated deterministic assessment: ${label}.${statusLine} Document statuses: ${statuses}${findingLine} ${attentionSummaryTail} This assessment does not establish legal compliance, ownership, title validity, or transaction success.`,
     HOLD_FOR_REVIEW: `System-generated deterministic assessment: ${label}.${statusLine} Document statuses: ${statuses}${findingLine} Critical findings require review before further listing or transaction processing. This assessment does not establish legal compliance, ownership, title validity, or transaction success.`,
     NOT_APPLICABLE: `System-generated deterministic assessment: ${label}.${statusLine} Document statuses: ${statuses}${findingLine} This property is not an active listing candidate because its status is Reserved or Sold. This assessment does not establish legal compliance, ownership, title validity, or transaction success.`,
     NOT_YET_ASSESSED: `System-generated deterministic assessment: ${label}.${statusLine} Document statuses: ${statuses}${findingLine} No completed readiness assessment is available. This assessment does not establish legal compliance, ownership, title validity, or transaction success.`,
@@ -447,7 +609,7 @@ export function createDeterministicFallbackNarrative(facts) {
 
   const recommendations = {
     READY_FOR_PRESENTATION: 'No unresolved deterministic readiness findings were recorded for administrative follow-up.',
-    ATTENTION_REQUIRED: `Complete the pending readiness findings: ${pending} Address the noncritical findings: ${nonCritical}`,
+    ATTENTION_REQUIRED: attentionRecommendation,
     HOLD_FOR_REVIEW: `Hold further listing or transaction processing until the critical findings are addressed and reviewed: ${critical}`,
     NOT_APPLICABLE: 'Do not initiate a new active listing transaction for this Reserved or Sold property.',
     NOT_YET_ASSESSED: 'Complete a readiness assessment before treating this property as passed or failed.',
@@ -499,12 +661,22 @@ export function buildCompliancePrompt(facts) {
     : 'None';
   const classification = facts.readinessClassification || 'NOT_YET_ASSESSED';
   const classificationLabel = facts.readinessClassificationLabel || 'Not Yet Assessed';
+  const hasPendingDocs = (facts.pendingItems?.length || 0) > 0 || (facts.readinessPendingItems?.length || 0) > 0;
+  const hasNonCriticalIssues = (facts.readinessNonCriticalIssues?.length || 0) > 0;
+
+  const attentionInstruction =
+    hasPendingDocs && hasNonCriticalIssues
+      ? 'Identify the specific outstanding pending documents and noncritical property-information issues listed above. Recommend administrative follow-up for those exact items before proceeding.'
+      : hasPendingDocs
+      ? 'Identify only the specific outstanding pending documents listed above and recommend verifying them before proceeding.'
+      : hasNonCriticalIssues
+      ? 'All required documents are verified; do NOT mention pending documents. Address only the specific noncritical listing-information issues listed above (such as missing property images, missing description, or missing suitable-use information) before proceeding with listing presentation.'
+      : 'Recommend administrative follow-up only for the specific findings listed above before proceeding.';
 
   const classificationInstructions = {
     READY_FOR_PRESENTATION:
       'Explain that the tracked administrative requirements are satisfied. Do not claim legal clearance or guaranteed transaction success.',
-    ATTENTION_REQUIRED:
-      'Identify outstanding pending documents and noncritical property-information issues. Recommend administrative follow-up before proceeding.',
+    ATTENTION_REQUIRED: attentionInstruction,
     HOLD_FOR_REVIEW:
       'Clearly identify the critical findings. Recommend holding further listing or transaction processing until the critical issues are addressed and reviewed.',
     NOT_APPLICABLE:
@@ -541,16 +713,18 @@ INSTRUCTIONS:
    - Follow the backend readiness classification exactly. Never override it.
 
 2. "recommendation" (Administrative Recommendation):
-   - Write 1-2 concise sentences listing prioritized administrative follow-up actions based only on the supplied findings.
+   - Write 1-2 concise sentences listing prioritized administrative follow-up actions based strictly on the supplied findings.
+   - Never mention pending documents or recommend resolving pending documents when Pending Documents is None and all required documents are verified.
+   - Address missing property images, missing descriptions, or other listing-information gaps specifically when they appear in the supplied findings.
    - Classification-specific instruction: ${classificationInstructions[classification] || classificationInstructions.NOT_YET_ASSESSED}
 
 3. ACCURACY AND SCOPE RULES:
    - Use only facts and findings supplied above. Never invent document statuses or property facts.
    - Never claim all documents are verified when any document is pending, missing, or unknown.
    - Mention relevant critical findings and distinguish critical from noncritical findings.
-   - Do not invent numerical metrics, success percentages, market benchmarks, or predicted improvements.
+   - Do not invent numerical metrics, currency figures, percentages, market benchmarks, or predicted improvements. If you mention the Document Readiness Score or estimated listing success rate, use only the exact backend percentage supplied above (or omit percentages since they appear in the Fact Matrix).
    - Treat the Document Readiness Score, estimated listing success rate, and risk assessment from the backend as authoritative; do not recalculate or alter them.
-   - Do not make legal, ownership, title-validity, or transaction-success guarantees.
+   - Refer to the Title Deed document by its recorded verification status (for example, "Title Deed is verified" only when deed is verified); never claim legal title validity, clear title, legal clearance, verified ownership, or guaranteed transaction success.
 
 Respond EXACTLY with this JSON structure and nothing else:
 {

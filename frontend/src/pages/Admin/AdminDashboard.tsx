@@ -118,6 +118,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout }) => {
   const [dashboardRefreshToken, setDashboardRefreshToken] = useState(0);
   const activityListRef = useRef<HTMLDivElement | null>(null);
   const attentionListRef = useRef<HTMLUListElement | null>(null);
+  const attentionAuditRanRef = useRef(false);
   const aiUsageRefreshInFlightRef = useRef(false);
   const aiUsageRefreshQueuedRef = useRef(false);
   const clearPendingEditProperty = useCallback(() => setPendingEditPropertyId(null), []);
@@ -938,7 +939,13 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout }) => {
         property={auditProperty}
         onClose={() => {
           setIsAttentionAuditOpen(false);
-          setAttentionRefreshToken((current) => current + 1);
+          if (attentionAuditRanRef.current) {
+            attentionAuditRanRef.current = false;
+            setAttentionRefreshToken((current) => current + 1);
+          }
+        }}
+        onAuditGenerated={() => {
+          attentionAuditRanRef.current = true;
         }}
       />
 
