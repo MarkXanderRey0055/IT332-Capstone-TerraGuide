@@ -137,12 +137,53 @@ export const OperationalActionsPanel: React.FC<OperationalActionsPanelProps> = (
   const computedAt = data?.operationalActions.computedAt;
   const manilaRefDate = getManilaCalendarDate(computedAt) ?? data?.operationalActions.referenceDate ?? null;
   const lastCheckedTime = formatLastCheckedManila(computedAt);
+  const totalFollowUps = visibleActions.reduce((sum, item) => sum + item.matchCount, 0);
+
+  const followUpRows = visibleActions
+    .flatMap((actionItem) => {
+      const isInquiryRule = actionItem.ruleId === 'STALE_PENDING_INQUIRIES';
+      const isVisitRule = actionItem.ruleId === 'OVERDUE_PENDING_SITE_VISITS';
+      return actionItem.evidence.map((record, idx) => {
+        const inquiryDays =
+          isInquiryRule &&
+          typeof record.ageHours === 'number' &&
+          Number.isFinite(record.ageHours)
+            ? Math.floor(record.ageHours / 24)
+            : null;
+        const visitDaysPassed = isVisitRule
+          ? computeCalendarDaysBetween(record.preferredDate, manilaRefDate)
+          : null;
+        const sortOverdueDays = isInquiryRule
+          ? typeof record.ageHours === 'number' && Number.isFinite(record.ageHours)
+            ? record.ageHours / 24
+            : -1
+          : isVisitRule
+            ? visitDaysPassed ?? -1
+            : -1;
+        return {
+          actionItem,
+          record,
+          idx,
+          isInquiryRule,
+          isVisitRule,
+          inquiryDays,
+          visitDaysPassed,
+          sortOverdueDays,
+        };
+      });
+    })
+    .sort((a, b) => b.sortOverdueDays - a.sortOverdueDays);
 
   return (
     <section className="admin-panel rounded-2xl p-6 space-y-4" aria-labelledby="follow-ups-due-heading">
       <div className="flex items-center gap-2 border-b border-[#d6c7b2] pb-4">
-        <span className="p-1.5 rounded-lg bg-amber-50" aria-hidden="true">
-          <AlertTriangle className="w-4 h-4 text-amber-700" />
+        <span
+          className={`p-1.5 rounded-lg ${totalFollowUps > 0 ? 'bg-amber-50' : 'bg-gray-100'}`}
+          aria-hidden="true"
+        >
+          <AlertTriangle
+            className={`w-4 h-4 ${totalFollowUps > 0 ? 'text-amber-700' : 'text-gray-500'}`}
+          />
         </span>
         <div>
           <h2 id="follow-ups-due-heading" className="text-[#2f2417] font-semibold text-base">
@@ -163,242 +204,213 @@ export const OperationalActionsPanel: React.FC<OperationalActionsPanelProps> = (
 
       {!loading && !error && data && (
         <>
-          <div className="space-y-5">
-            {visibleActions.length === 0 ? (
+          <div className="space-y-4">
+            {visibleActions.length === 0 || totalFollowUps === 0 ? (
               <p className="text-sm text-[#7c6a57]">
                 Nothing needs follow-up right now. Good work.
               </p>
             ) : (
-              visibleActions.map((actionItem) => {
-                const isInquiryRule = actionItem.ruleId === 'STALE_PENDING_INQUIRIES';
-                const isVisitRule = actionItem.ruleId === 'OVERDUE_PENDING_SITE_VISITS';
-                const sectionHeading = isInquiryRule
-                  ? 'Buyers waiting for a reply'
-                  : isVisitRule
-                    ? 'Visits that did not happen on schedule'
-                    : 'Items needing follow-up';
-                const sectionHint = isInquiryRule
-                  ? 'Inquiries unanswered for more than a week.'
-                  : isVisitRule
-                    ? 'The preferred date has passed, but the visit is still pending.'
-                    : '';
-                const countLine = isInquiryRule
-                  ? `${actionItem.matchCount} ${actionItem.matchCount === 1 ? 'buyer' : 'buyers'} waiting for a reply.`
-                  : isVisitRule
-                    ? `${actionItem.matchCount} ${actionItem.matchCount === 1 ? 'visit' : 'visits'} need a decision.`
-                    : '';
+              <>
+                <p className="text-2xl font-bold text-[#2f2417]">
+                  {totalFollowUps} {totalFollowUps === 1 ? 'follow-up needs' : 'follow-ups need'} you.
+                </p>
 
-                return (
-                  <div
-                    key={actionItem.ruleId}
-                    className="pb-4 border-b border-[#e8e0d5] last:border-none last:pb-0 space-y-3"
-                  >
-                    <div className="space-y-0.5">
-                      <h3 className="text-sm font-semibold text-[#2f2417]">{sectionHeading}</h3>
-                      {sectionHint && <p className="text-xs text-[#7c6a57]">{sectionHint}</p>}
-                      {countLine && (
-                        <p className="text-xs font-medium text-[#5d503f] pt-0.5">{countLine}</p>
-                      )}
-                    </div>
+                {followUpRows.length > 0 && (
+                  <ul className="space-y-2.5">
+                    {followUpRows.map(
+                      ({
+                        actionItem,
+                        record,
+                        idx,
+                        isInquiryRule,
+                        isVisitRule,
+                        inquiryDays,
+                        visitDaysPassed,
+                      }) => {
+                        const inquiryId =
+                          typeof record.inquiryId === 'string' ? record.inquiryId : '';
+                        const siteVisitId =
+                          typeof record.siteVisitId === 'string' ? record.siteVisitId : '';
+                        const propertyId =
+                          typeof record.propertyId === 'string' ? record.propertyId : '';
+                        const propertyName =
+                          typeof record.propertyName === 'string' && record.propertyName.trim()
+                            ? record.propertyName
+                            : 'Listing';
 
-                    {actionItem.evidence.length > 0 && (
-                      <ul className="space-y-2.5">
-                        {actionItem.evidence.map((record, idx) => {
-                          const inquiryId =
-                            typeof record.inquiryId === 'string' ? record.inquiryId : '';
-                          const siteVisitId =
-                            typeof record.siteVisitId === 'string' ? record.siteVisitId : '';
-                          const propertyId =
-                            typeof record.propertyId === 'string' ? record.propertyId : '';
-                          const propertyName =
-                            typeof record.propertyName === 'string' && record.propertyName.trim()
-                              ? record.propertyName
-                              : 'Listing';
+                        const inquiryDate = isInquiryRule
+                          ? formatShortCalendarDate(record.createdAtManila)
+                          : null;
+                        const visitDate = isVisitRule
+                          ? formatShortCalendarDate(record.preferredDate)
+                          : null;
 
-                          const inquiryDate = isInquiryRule
-                            ? formatShortCalendarDate(record.createdAtManila)
-                            : null;
-                          const inquiryDays =
-                            isInquiryRule &&
-                            typeof record.ageHours === 'number' &&
-                            Number.isFinite(record.ageHours)
-                              ? Math.floor(record.ageHours / 24)
-                              : null;
+                        const isMissedFormOpen =
+                          isVisitRule &&
+                          siteVisitId !== '' &&
+                          missedFormVisitId === siteVisitId;
 
-                          const visitDate = isVisitRule
-                            ? formatShortCalendarDate(record.preferredDate)
-                            : null;
-                          const visitDaysPassed = isVisitRule
-                            ? computeCalendarDaysBetween(record.preferredDate, manilaRefDate)
-                            : null;
-
-                          const isMissedFormOpen =
-                            isVisitRule &&
-                            siteVisitId !== '' &&
-                            missedFormVisitId === siteVisitId;
-
-                          return (
-                            <li
-                              key={`${actionItem.ruleId}-${idx}`}
-                              className="rounded-xl bg-white/50 p-3 space-y-2"
+                        return (
+                          <li
+                            key={`${actionItem.ruleId}-${idx}`}
+                            className="rounded-xl bg-white/50 p-3 space-y-2"
+                          >
+                            <div
+                              className={`flex flex-col sm:flex-row justify-between gap-3 ${
+                                isVisitRule ? 'sm:items-center' : 'sm:items-start'
+                              }`}
                             >
-                              <div
-                                className={`flex flex-col sm:flex-row justify-between gap-3 ${
-                                  isVisitRule ? 'sm:items-center' : 'sm:items-start'
-                                }`}
-                              >
-                                <div className="min-w-0 space-y-0.5">
-                                  <p className="text-sm font-medium text-[#2f2417]">
-                                    {propertyName}
+                              <div className="min-w-0 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                <p className="text-sm font-medium text-[#2f2417]">
+                                  {propertyName}
+                                </p>
+                                {isInquiryRule && (
+                                  <p className="text-xs text-[#7c6a57]">
+                                    {[
+                                      inquiryDate ? `Sent ${inquiryDate}` : null,
+                                      inquiryDays !== null
+                                        ? `${inquiryDays} ${inquiryDays === 1 ? 'day' : 'days'} ago`
+                                        : null,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(' · ')}
                                   </p>
-                                  {isInquiryRule && (
-                                    <p className="text-xs text-[#5d503f]">
-                                      {[
-                                        inquiryDate ? `Sent ${inquiryDate}` : null,
-                                        inquiryDays !== null
-                                          ? `${inquiryDays} ${inquiryDays === 1 ? 'day' : 'days'} ago`
-                                          : null,
-                                      ]
-                                        .filter(Boolean)
-                                        .join(' · ')}
-                                    </p>
-                                  )}
-                                  {isVisitRule && (
-                                    <p className="text-xs text-[#5d503f]">
-                                      {[
-                                        visitDate ? `Preferred date ${visitDate}` : null,
-                                        visitDaysPassed !== null
-                                          ? `Passed ${visitDaysPassed} ${visitDaysPassed === 1 ? 'day' : 'days'} ago`
-                                          : null,
-                                      ]
-                                        .filter(Boolean)
-                                        .join(' · ')}
-                                    </p>
-                                  )}
-                                </div>
-
-                                {isVisitRule && siteVisitId ? (
-                                  <div className="flex flex-col items-end shrink-0">
-                                    <div className="flex items-center justify-end gap-2">
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          onNavigate?.({
-                                            page: 'activities',
-                                            tab: 'sitevisits',
-                                            recordId: siteVisitId,
-                                          })
-                                        }
-                                        className="px-3 py-1.5 rounded-lg text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 cursor-pointer"
-                                      >
-                                        Schedule
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setMissedFormVisitId(siteVisitId);
-                                          setMissedReasonDraft('');
-                                          setMissedSubmitError('');
-                                        }}
-                                        className="px-3 py-1.5 rounded-lg text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-100 cursor-pointer"
-                                      >
-                                        Mark as missed
-                                      </button>
-                                    </div>
-                                    <span className="text-[10px] text-[#7c6a57] mt-1 text-right">
-                                      Use this only if the visit will not happen.
-                                    </span>
-                                  </div>
-                                ) : (
-                                  <div className="flex flex-wrap items-start justify-end gap-2 sm:shrink-0">
-                                    {isInquiryRule && inquiryId && (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          onNavigate?.({
-                                            page: 'activities',
-                                            tab: 'inquiries',
-                                            recordId: inquiryId,
-                                          })
-                                        }
-                                        className="px-3 py-1.5 rounded-lg text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 cursor-pointer"
-                                      >
-                                        Reply
-                                      </button>
-                                    )}
-
-                                    {!isInquiryRule && !isVisitRule && propertyId && (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          onNavigate?.({
-                                            page: 'properties',
-                                            propertyId,
-                                          })
-                                        }
-                                        className="px-3 py-1.5 rounded-lg text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 cursor-pointer"
-                                      >
-                                        Review documents
-                                      </button>
-                                    )}
-                                  </div>
+                                )}
+                                {isVisitRule && (
+                                  <p className="text-xs text-[#7c6a57]">
+                                    {[
+                                      visitDate ? `Preferred date ${visitDate}` : null,
+                                      visitDaysPassed !== null
+                                        ? `Passed ${visitDaysPassed} ${visitDaysPassed === 1 ? 'day' : 'days'} ago`
+                                        : null,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(' · ')}
+                                  </p>
                                 )}
                               </div>
 
-                              {isMissedFormOpen && (
-                                <form
-                                  onSubmit={(e) => {
-                                    e.preventDefault();
-                                    void handleSubmitMissedVisit(siteVisitId);
-                                  }}
-                                  className="mt-1.5 p-3 rounded-xl bg-white/80 border border-[#d6c7b2] space-y-2 max-w-lg"
-                                >
-                                  <label
-                                    htmlFor={`missed-reason-${siteVisitId}`}
-                                    className="block text-[11px] font-medium text-[#2f2417]"
-                                  >
-                                    Internal reason (not shown to the buyer)
-                                  </label>
-                                  <textarea
-                                    id={`missed-reason-${siteVisitId}`}
-                                    rows={2}
-                                    value={missedReasonDraft}
-                                    onChange={(e) => setMissedReasonDraft(e.target.value)}
-                                    className="w-full rounded-lg border border-[#d6c7b2] bg-white px-2.5 py-1.5 text-xs text-[#2f2417] focus:outline-none focus:border-emerald-600"
-                                  />
-                                  {missedSubmitError && (
-                                    <p className="text-[11px] text-rose-700">{missedSubmitError}</p>
-                                  )}
-                                  <div className="flex items-center gap-2">
+                              {isVisitRule && siteVisitId ? (
+                                <div className="flex flex-col items-end shrink-0">
+                                  <div className="flex items-center justify-end gap-2">
                                     <button
-                                      type="submit"
-                                      disabled={!missedReasonDraft.trim() || isSubmittingMissed}
-                                      className="px-3 py-1 rounded-lg text-[11px] font-semibold text-white bg-amber-700 hover:bg-amber-800 disabled:opacity-50 disabled:cursor-not-allowed border-none cursor-pointer"
+                                      type="button"
+                                      onClick={() =>
+                                        onNavigate?.({
+                                          page: 'activities',
+                                          tab: 'sitevisits',
+                                          recordId: siteVisitId,
+                                        })
+                                      }
+                                      className="px-3 py-1.5 rounded-lg text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 cursor-pointer"
                                     >
-                                      {isSubmittingMissed ? 'Saving…' : 'Confirm missed'}
+                                      Schedule
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        setMissedFormVisitId(null);
+                                        setMissedFormVisitId(siteVisitId);
                                         setMissedReasonDraft('');
                                         setMissedSubmitError('');
                                       }}
-                                      className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-[#5d503f] bg-transparent border border-[#d6c7b2] hover:bg-white cursor-pointer"
+                                      className="px-2 py-1 rounded text-xs font-medium text-amber-800/90 bg-transparent border border-amber-300/80 underline underline-offset-2 hover:text-amber-900 hover:bg-amber-50/40 cursor-pointer"
                                     >
-                                      Cancel
+                                      Mark as missed
                                     </button>
                                   </div>
-                                </form>
+                                  <span className="text-[10px] text-[#7c6a57] mt-1 text-right">
+                                    Use this only if the visit will not happen.
+                                  </span>
+                                </div>
+                              ) : (
+                                <div className="flex flex-wrap items-start justify-end gap-2 sm:shrink-0">
+                                  {isInquiryRule && inquiryId && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onNavigate?.({
+                                          page: 'activities',
+                                          tab: 'inquiries',
+                                          recordId: inquiryId,
+                                        })
+                                      }
+                                      className="px-3 py-1.5 rounded-lg text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 cursor-pointer"
+                                    >
+                                      Reply
+                                    </button>
+                                  )}
+
+                                  {!isInquiryRule && !isVisitRule && propertyId && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onNavigate?.({
+                                          page: 'properties',
+                                          propertyId,
+                                        })
+                                      }
+                                      className="px-3 py-1.5 rounded-lg text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 cursor-pointer"
+                                    >
+                                      Review documents
+                                    </button>
+                                  )}
+                                </div>
                               )}
-                            </li>
-                          );
-                        })}
-                      </ul>
+                            </div>
+
+                            {isMissedFormOpen && (
+                              <form
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  void handleSubmitMissedVisit(siteVisitId);
+                                }}
+                                className="mt-1.5 p-3 rounded-xl bg-white/80 border border-[#d6c7b2] space-y-2 max-w-lg"
+                              >
+                                <label
+                                  htmlFor={`missed-reason-${siteVisitId}`}
+                                  className="block text-[11px] font-medium text-[#2f2417]"
+                                >
+                                  Internal reason (not shown to the buyer)
+                                </label>
+                                <textarea
+                                  id={`missed-reason-${siteVisitId}`}
+                                  rows={2}
+                                  value={missedReasonDraft}
+                                  onChange={(e) => setMissedReasonDraft(e.target.value)}
+                                  className="w-full rounded-lg border border-[#d6c7b2] bg-white px-2.5 py-1.5 text-xs text-[#2f2417] focus:outline-none focus:border-emerald-600"
+                                />
+                                {missedSubmitError && (
+                                  <p className="text-[11px] text-rose-700">{missedSubmitError}</p>
+                                )}
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="submit"
+                                    disabled={!missedReasonDraft.trim() || isSubmittingMissed}
+                                    className="px-3 py-1 rounded-lg text-[11px] font-semibold text-white bg-amber-700 hover:bg-amber-800 disabled:opacity-50 disabled:cursor-not-allowed border-none cursor-pointer"
+                                  >
+                                    {isSubmittingMissed ? 'Saving…' : 'Confirm missed'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setMissedFormVisitId(null);
+                                      setMissedReasonDraft('');
+                                      setMissedSubmitError('');
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-[#5d503f] bg-transparent border border-[#d6c7b2] hover:bg-white cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </form>
+                            )}
+                          </li>
+                        );
+                      }
                     )}
-                  </div>
-                );
-              })
+                  </ul>
+                )}
+              </>
             )}
           </div>
 

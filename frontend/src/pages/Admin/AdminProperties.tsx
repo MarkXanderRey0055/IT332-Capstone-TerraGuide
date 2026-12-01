@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Search,
@@ -107,6 +107,7 @@ export const AdminProperties: React.FC<AdminPropertiesProps> = ({
   const [deleteError, setDeleteError] = useState('');
   const [auditProperty, setAuditProperty] = useState<Property | null>(null);
   const [isAuditModalOpen, setIsAuditModalOpen] = useState(false);
+  const auditRanRef = useRef(false);
   const [isViewPropertyModalOpen, setIsViewPropertyModalOpen] = useState(false);
 
   // ---- Filing Cabinet state ----
@@ -631,7 +632,16 @@ export const AdminProperties: React.FC<AdminPropertiesProps> = ({
       <AuditModal
         isOpen={isAuditModalOpen}
         property={auditProperty}
-        onClose={() => setIsAuditModalOpen(false)}
+        onClose={() => {
+          setIsAuditModalOpen(false);
+          if (auditRanRef.current) {
+            auditRanRef.current = false;
+            void refreshProperties();
+          }
+        }}
+        onAuditGenerated={() => {
+          auditRanRef.current = true;
+        }}
       />
 
       <CabinetFormModal

@@ -14,63 +14,38 @@ import {
   XCircle,
   ChevronDown,
   ChevronUp,
+  Copy,
 } from 'lucide-react';
 import type { Property } from '../../types/types';
 import {
   generateAudit,
   getAuditHistory,
   type Audit,
-  type AuditFreshnessStatus,
 } from '../../services/AuditService';
+import {
+  AUDIT_SCOPE_DISCLAIMER,
+  FRESHNESS_COPY,
+  READINESS_ESTIMATE_DISCLAIMER,
+  buildAuditReportText,
+  formatAuditDate as formatDate,
+  formatFreshnessValue,
+  getFreshnessStatus,
+} from '../../utils/auditReportFormatter';
 import { useModalAccessibility } from '../../hooks/useModalAccessibility';
+import { ApiError } from '../../utils/api';
 
 interface AuditModalProps {
   isOpen: boolean;
   property: Property | null;
   onClose: () => void;
+  onAuditGenerated?: () => void;
 }
-
-const formatDate = (iso: string) =>
-  new Date(iso).toLocaleString(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  });
 
 const AUDIT_DOCUMENTS = [
   ['deed', 'Title Deed'],
   ['tax', 'Tax Declaration'],
   ['survey', 'Survey Plan'],
 ] as const;
-
-const FRESHNESS_COPY: Record<AuditFreshnessStatus, { label: string; description: string; className: string }> = {
-  CURRENT: {
-    label: 'Current',
-    description: "Current assessment: The tracked property information has not changed since this audit was generated.",
-    className: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-  },
-  STALE: {
-    label: 'Outdated',
-    description: "Historical assessment — property information has changed since this audit was generated. The narrative below reflects the property's information at the time of that audit and should not be treated as its current readiness assessment.",
-    className: 'bg-amber-50 text-amber-800 border-amber-200',
-  },
-  UNKNOWN: {
-    label: 'Cannot Verify',
-    description: "Historical assessment — the system cannot confirm whether the property's tracked information has changed since this audit was generated. Do not treat this narrative as a confirmed assessment of current property readiness.",
-    className: 'bg-slate-100 text-slate-700 border-slate-300',
-  },
-};
-
-const getFreshnessStatus = (audit: Audit): AuditFreshnessStatus =>
-  audit.freshnessStatus === 'CURRENT' || audit.freshnessStatus === 'STALE'
-    ? audit.freshnessStatus
-    : 'UNKNOWN';
-
-const formatFreshnessValue = (value: unknown) => {
-  if (value === null || value === undefined || value === '') return 'Not available';
-  if (Array.isArray(value)) return value.length > 0 ? value.join(', ') : 'None';
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return String(value);
-  return 'Not available';
-};
 
 const FINDING_CODE_LABELS: Record<string, string> = {
   REQUIRED_DOCUMENT_PENDING: 'Required document pending',
@@ -123,6 +98,23 @@ const getNarrativeHeadings = (audit: Audit) => {
     findings: 'Historical Audit Findings',
     recommendation: 'Historical Administrative Recommendation',
   };
+};
+
+const copyTextToClipboard = async (text: string) => {
+  if (navigator.clipboard?.writeText && window.isSecureContext) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', '');
+  textarea.style.position = 'fixed';
+  textarea.style.opacity = '0';
+  document.body.appendChild(textarea);
+  textarea.select();
+  const succeeded = document.execCommand('copy');
+  document.body.removeChild(textarea);
+  if (!succeeded) throw new Error('Copy command was rejected.');
 };
 
 const FreshnessIndicator: React.FC<{ audit: Audit; compact?: boolean }> = ({ audit, compact = false }) => {
@@ -218,6 +210,7 @@ export const AuditModal: React.FC<AuditModalProps> = ({
   isOpen,
   property,
   onClose,
+  onAuditGenerated,
 }) => {
   const modalRef = useModalAccessibility({ isOpen, onClose });
   const [history, setHistory] = useState<Audit[]>([]);
@@ -227,6 +220,11 @@ export const AuditModal: React.FC<AuditModalProps> = ({
   const [historyError, setHistoryError] = useState('');
   const [historyRetryToken, setHistoryRetryToken] = useState(0);
   const [showHistory, setShowHistory] = useState(false);
+  const [copyFeedback, setCopyFeedback] = useState<{ tone: 'success' | 'error'; message: string } | null>(null);
+
+  useEffect(() => {
+    setCopyFeedback(null);
+  }, [isOpen, property]);
 
   useEffect(() => {
     if (!isOpen || !property) return;
@@ -293,8 +291,10 @@ export const AuditModal: React.FC<AuditModalProps> = ({
   const handleGenerate = async () => {
     setIsGenerating(true);
     setErrorMsg('');
+    setCopyFeedback(null);
     try {
       await generateAudit(property.id);
+      onAuditGenerated?.();
       try {
         const refreshedHistory = await getAuditHistory(property.id);
         setHistory(refreshedHistory);
@@ -306,11 +306,57 @@ export const AuditModal: React.FC<AuditModalProps> = ({
         );
       }
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Failed to generate audit.'
-      );
+      if (
+        err instanceof ApiError &&
+        err.status === 429 &&
+        typeof err.details?.resetAt === 'string'
+      ) {
+        // Daily quota exhausted — show a message with the exact reset time in
+        // Philippine Standard Time so the admin knows when to try again.
+        const resetDate = new Date(err.details.resetAt as string);
+        if (Number.isNaN(resetDate.getTime())) {
+          setErrorMsg(err.message);
+        } else {
+          const resetFormatted = resetDate.toLocaleString('en-PH', {
+            timeZone: 'Asia/Manila',
+            hour: 'numeric',
+            minute: '2-digit',
+            hour12: true,
+            month: 'short',
+            day: 'numeric',
+          });
+          setErrorMsg(
+            `Today's AI usage limit has been reached. Your quota resets at ${resetFormatted} Philippine Time.`
+          );
+        }
+      } else {
+        setErrorMsg(
+          err instanceof Error ? err.message : 'Failed to generate audit.'
+        );
+      }
     } finally {
       setIsGenerating(false);
+    }
+  };
+
+  const handleCopyReport = async () => {
+    if (!latestAudit) return;
+    const reportText = buildAuditReportText({
+      audit: latestAudit,
+      property,
+      complianceScore,
+      estimatedSuccessRate,
+      riskLevel,
+      verifiedDocumentCount,
+      pendingDocumentNames,
+      missingDocumentNames,
+      unknownStatusDocuments,
+    });
+    try {
+      await copyTextToClipboard(reportText);
+      setCopyFeedback({ tone: 'success', message: 'Audit report copied to clipboard.' });
+    } catch {
+      setCopyFeedback({ tone: 'error', message: 'Could not copy the audit report. Try again.' });
     }
   };
 
@@ -365,7 +411,7 @@ export const AuditModal: React.FC<AuditModalProps> = ({
         {/* Modal Body */}
         <div className="p-6 overflow-y-auto space-y-6 flex-1 bg-[#f7f4ed]">
           <p className="text-[11px] leading-relaxed text-[#7c6a57]">
-            This is an administrative readiness check based on document verification status and listing data completeness. It does not confirm legal compliance, ownership, title validity, or sale probability.
+            {AUDIT_SCOPE_DISCLAIMER}
           </p>
 
           {errorMsg && (
@@ -576,7 +622,7 @@ export const AuditModal: React.FC<AuditModalProps> = ({
                   </div>
                 </div>
                 <p className="mt-4 text-[11px] leading-relaxed text-[#5d503f] text-center">
-                  Both values use the same weighted document-verification calculation. This is a readiness-based estimate, not a statistically validated probability of sale or a guarantee of transaction success.
+                  {READINESS_ESTIMATE_DISCLAIMER}
                 </p>
               </div>
 
@@ -681,7 +727,26 @@ export const AuditModal: React.FC<AuditModalProps> = ({
         </div>
 
         {/* Modal Footer */}
-        <div className="flex items-center justify-end gap-3 p-5 border-t border-[#d6c7b2] bg-white/40">
+        <div className="flex flex-wrap items-center justify-end gap-3 p-5 border-t border-[#d6c7b2] bg-white/40">
+          {copyFeedback && (
+            <span
+              role="status"
+              className={`mr-auto text-xs font-semibold ${copyFeedback.tone === 'success' ? 'text-emerald-700' : 'text-rose-700'}`}
+            >
+              {copyFeedback.message}
+            </span>
+          )}
+          {latestAudit && !isLoadingHistory && !historyError && (
+            <button
+              type="button"
+              onClick={() => void handleCopyReport()}
+              disabled={isGenerating}
+              className="flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#5d503f] bg-white/50 border border-[#d6c7b2] rounded-xl hover:bg-white transition-colors disabled:opacity-50 cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              Copy Audit Report
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}

@@ -4,6 +4,7 @@ import AppError from '../utils/errors.js';
 import {
   generateComplianceInsights,
   createDeterministicFallbackNarrative,
+  getAiFailureDiagnostics,
   logComplianceNarrativeFallback,
 } from './aiService.js';
 import {
@@ -18,11 +19,64 @@ import {
   compareReadinessFreshness,
 } from '../utils/auditReadiness.js';
 
+// How long (in milliseconds) to block a second audit for the same property
+// after a successful generation. Prevents duplicate records from concurrent
+// admin sessions or rapid successive clicks that bypass the UI lock.
+const DUPLICATE_AUDIT_WINDOW_MS = 30_000;
+
+// In-flight property lock to prevent concurrent requests arriving before the
+// first Audit.create() finishes from both passing the DB recency check.
+const inFlightAuditGenerations = new Set();
+
 export async function generateAudit(propertyId, adminUserId) {
-  const property = await Property.findById(propertyId);
-  if (!property) {
-    throw new AppError('Property not found.', 404);
+  const lockKey = String(propertyId);
+  if (inFlightAuditGenerations.has(lockKey)) {
+    throw new AppError(
+      'An audit for this property is already in progress. Please wait a moment before trying again.',
+      429,
+      {
+        error: 'DUPLICATE_AUDIT_REQUEST',
+        retryAfterSeconds: Math.ceil(DUPLICATE_AUDIT_WINDOW_MS / 1000),
+      }
+    );
   }
+
+  inFlightAuditGenerations.add(lockKey);
+  try {
+    // Guard against duplicate requests arriving from concurrent admin sessions
+    // or accidental rapid retries. Checked first so no quota unit is consumed.
+    const recentAudit = await Audit.findOne({
+      propertyId,
+      generatedAt: { $gt: new Date(Date.now() - DUPLICATE_AUDIT_WINDOW_MS) },
+    })
+      .select('_id generatedAt')
+      .lean();
+
+    if (recentAudit) {
+      const secondsAgo = Math.round(
+        (Date.now() - new Date(recentAudit.generatedAt).getTime()) / 1000
+      );
+      const waitSeconds = Math.max(
+        1,
+        Math.ceil(
+          (DUPLICATE_AUDIT_WINDOW_MS - (Date.now() - new Date(recentAudit.generatedAt).getTime())) / 1000
+        )
+      );
+      throw new AppError(
+        `An audit for this property was generated ${secondsAgo}s ago. Please wait ${waitSeconds}s before generating another.`,
+        429,
+        {
+          error: 'DUPLICATE_AUDIT_REQUEST',
+          retryAfterSeconds: waitSeconds,
+          lastAuditId: recentAudit._id,
+        }
+      );
+    }
+
+    const property = await Property.findById(propertyId);
+    if (!property) {
+      throw new AppError('Property not found.', 404);
+    }
 
   const readiness = calculateDocumentReadiness(property.documents);
   const propertyReadiness = assessPropertyReadiness(property, { hasAudit: true });
@@ -79,6 +133,7 @@ export async function generateAudit(propertyId, adminUserId) {
   let recommendation;
   let narrativeOrigin = 'AI_GENERATED';
   let narrativeFallbackReason = null;
+  let narrativeValidationRule = null;
   try {
     ({ summary, recommendation } = await generateComplianceInsights(narrativeFacts));
   } catch (error) {
@@ -89,6 +144,7 @@ export async function generateAudit(propertyId, adminUserId) {
       : error?.code === 'AI_INVALID_RESPONSE'
       ? 'AI_INVALID_RESPONSE'
       : 'AI_UNAVAILABLE';
+    narrativeValidationRule = getAiFailureDiagnostics(error).validationRule;
     logComplianceNarrativeFallback({
       propertyId: property._id,
       fallbackReason: narrativeFallbackReason,
@@ -125,10 +181,14 @@ export async function generateAudit(propertyId, adminUserId) {
     recommendation,
     narrativeOrigin,
     narrativeFallbackReason,
+    narrativeValidationRule,
     createdBy: adminUserId,
   });
 
   return audit;
+  } finally {
+    inFlightAuditGenerations.delete(lockKey);
+  }
 }
 
 export async function getAuditHistory(propertyId) {
